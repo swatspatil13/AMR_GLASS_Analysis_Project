@@ -27,6 +27,11 @@ MASTER_FILE = PROCESSED_DIR / "AMR_GLASS_MASTER.csv"
 
 def load_data():
 
+    if not MASTER_FILE.exists():
+        raise FileNotFoundError(
+            f"Master dataset not found: {MASTER_FILE}"
+        )
+
     df = pd.read_csv(MASTER_FILE)
 
     df["TimeDim"] = pd.to_numeric(
@@ -35,6 +40,15 @@ def load_data():
 
     df["NumericValue"] = pd.to_numeric(
         df["NumericValue"], errors="coerce"
+    )
+
+    df = df.dropna(
+        subset=[
+            "IndicatorCode",
+            "TimeDim",
+            "NumericValue",
+            "SpatialDimensionValueCode"
+        ]
     )
 
     print("Statistical analysis dataset loaded")
@@ -51,7 +65,6 @@ def prepare_data(df):
 
     data = df.copy()
 
-    # Preserve categories as separate analytical groups.
     data["CategoryCode"] = (
         data["DisaggregatingDimension1ValueCode"]
         .fillna("NOT_DISAGGREGATED")
@@ -62,8 +75,6 @@ def prepare_data(df):
         data["SpatialDimensionValueCode"].astype(str)
     )
 
-    # One median observation per indicator, category,
-    # region and year.
     grouped = data.groupby(
         [
             "IndicatorCode",
@@ -115,6 +126,7 @@ def perform_wilcoxon(data):
         differences = after - before
 
         if np.allclose(differences, 0):
+
             statistic = 0.0
             p_value = 1.0
 
@@ -134,14 +146,10 @@ def perform_wilcoxon(data):
 
             "Indicator": indicator,
             "Category": category,
-
             "Paired_Regions": len(paired),
-
             "Median_2017": before.median(),
             "Median_2020": after.median(),
-
             "Median_Change": differences.median(),
-
             "Wilcoxon_Statistic": statistic,
             "P_Value": p_value
 
@@ -151,7 +159,6 @@ def perform_wilcoxon(data):
 
     if not result_df.empty:
 
-        # Correct for multiple hypothesis testing.
         result_df["Adjusted_P_Value"] = multipletests(
             result_df["P_Value"],
             method="fdr_bh"
@@ -199,14 +206,13 @@ def perform_friedman(data):
 
         complete = pivot[years].dropna()
 
-        # Require at least three complete regions.
         if len(complete) < 3:
             continue
 
-        # Friedman test requires some variation.
-        if all(
-            complete[year].nunique() == 1
-            for year in years
+        # Skip groups with no variation across any year.
+        if np.allclose(
+            complete.to_numpy(),
+            complete.iloc[0, 0]
         ):
             continue
 
@@ -214,15 +220,15 @@ def perform_friedman(data):
             *[complete[year].values for year in years]
         )
 
+        if not np.isfinite(test.pvalue):
+            continue
+
         results.append({
 
             "Indicator": indicator,
             "Category": category,
-
             "Complete_Regions": len(complete),
-
             "Friedman_Statistic": test.statistic,
-
             "P_Value": test.pvalue
 
         })
@@ -270,7 +276,6 @@ def calculate_regional_changes(data):
     ).reset_index()
 
     if 2017 not in pivot.columns or 2020 not in pivot.columns:
-
         return pd.DataFrame()
 
     pivot["Absolute_Change"] = (
@@ -293,29 +298,36 @@ def calculate_regional_changes(data):
 # 7. SAVE RESULTS
 # ==========================================
 
-def save_results(wilcoxon_results,
-                 friedman_results,
-                 regional_changes):
+def save_results(
+    wilcoxon_results,
+    friedman_results,
+    regional_changes
+):
 
-    wilcoxon_results.to_csv(
-        TABLES_DIR / "wilcoxon_results.csv",
-        index=False
-    )
+    files = {
 
-    friedman_results.to_csv(
-        TABLES_DIR / "friedman_results.csv",
-        index=False
-    )
+        "wilcoxon_results.csv": wilcoxon_results,
+        "friedman_results.csv": friedman_results,
+        "regional_temporal_changes.csv": regional_changes
 
-    regional_changes.to_csv(
-        TABLES_DIR / "regional_temporal_changes.csv",
-        index=False
-    )
+    }
 
-    print("\nRESULT FILES SAVED")
-    print("1. wilcoxon_results.csv")
-    print("2. friedman_results.csv")
-    print("3. regional_temporal_changes.csv")
+    print("\nSAVING STATISTICAL RESULTS")
+    print("=" * 65)
+
+    for filename, dataframe in files.items():
+
+        output_path = TABLES_DIR / filename
+
+        dataframe.to_csv(
+            output_path,
+            index=False
+        )
+
+        print(f"\nFile: {filename}")
+        print(f"Location: {output_path.resolve()}")
+        print(f"Rows generated: {len(dataframe)}")
+        print(f"Exists: {output_path.exists()}")
 
 
 # ==========================================
@@ -333,6 +345,15 @@ if __name__ == "__main__":
     data = prepare_data(df)
 
     print("\nPrepared observations:", len(data))
+
+    print("\nIndicators available:")
+    print(data["IndicatorCode"].unique())
+
+    print("\nYears available:")
+    print(sorted(data["TimeDim"].unique()))
+
+    print("\nRegions available:")
+    print(data["Region"].unique())
 
     wilcoxon_results = perform_wilcoxon(data)
 

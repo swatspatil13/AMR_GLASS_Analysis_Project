@@ -1,0 +1,3 @@
+Method,Silhouette,Davies_Bouldin,ARI_vs_original
+KMeans_without_non_enrolment,0.3356401449788668,1.18582686896027,0.5413105413105413
+Hierarchical_without_non_enrolment,0.3356401449788668,1.18582686896027,0.5413105413105413
